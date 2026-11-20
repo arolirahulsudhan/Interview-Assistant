@@ -1,0 +1,27 @@
+# ── Core API & WebSocket ─────────────────────────────────────────────────────
+fastapi==0.111.0
+uvicorn[standard]==0.29.0
+websockets>=13.0,<15.0          # google-genai 1.0.0 requires >=13.0 (was 12.0)
+python-multipart==0.0.9
+
+# ── Environment & Config ──────────────────────────────────────────────────────
+python-dotenv==1.0.1
+
+# ── Voice Activity Detection ──────────────────────────────────────────────────
+# silero-vad 5.x uses ONNX Runtime internally — no PyTorch required
+silero-vad==5.1.2
+
+# ── Speech-to-Text ────────────────────────────────────────────────────────────
+# faster-whisper uses ctranslate2 — no PyTorch required
+faster-whisper==1.0.3
+
+# ── LLM – Google Gemini ───────────────────────────────────────────────────────
+google-genai==1.0.0
+
+# ── Audio / Numeric processing ────────────────────────────────────────────────
+numpy==1.26.4
+soundfile==0.12.1
+
+# ── Utility ───────────────────────────────────────────────────────────────────
+aiofiles==23.2.1
+Pillow==10.3.0
