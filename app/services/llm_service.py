@@ -1,110 +1,64 @@
 """
 app/services/llm_service.py
 ───────────────────────────
-Google Gemini multimodal streaming via the google-genai SDK 1.x.
-
-Design
-------
-• Client is created once (singleton) — API key is read from settings.
-• `stream()` is an async generator that yields str tokens as they arrive.
-• Supports:
-    - Text-only queries (no screen frame)
-    - Multimodal queries (screen JPEG + transcript text)
-    - Per-session conversation history (last MAX_HISTORY_TURNS exchanges)
-• Runs fully async (client.aio) — does NOT block the event loop.
-• Safety settings are relaxed for coding/interview content (no blocking on
-  code snippets that mention security, algorithms, etc.).
-
-Conversation history
---------------------
-Each session keeps a rolling list of (user_text, model_text) pairs.
-History is passed as the `contents` list to Gemini so it can answer
-follow-up questions in context.  Images are NOT included in history
-(they are only sent for the current turn) to keep token usage low.
-
-Usage (from ws_router)
-----------------------
-    llm = get_llm_service()
-    async for token in llm.stream(transcript, b64_jpeg, session["history"]):
-        await manager.send(ws, TokenMessage(text=token).model_dump())
-    # After loop: append exchange to session["history"]
+Google Gemini multimodal streaming via google-genai SDK 1.x.
+Includes:
+- Persistent Long-Term Memory injection (learns day-to-day)
+- Mathematical formatting instructions for KaTeX rendering
+- Optional Google Search Grounding with automatic quota fallback
 """
 from __future__ import annotations
 
 import base64
 import logging
+import time
 from typing import AsyncIterator, Optional
 
 from app.config import settings
+from app.services.memory_service import get_memory_service
 
 logger = logging.getLogger("parakeet.llm")
 
-# How many prior (user, model) pairs to keep per session
-MAX_HISTORY_TURNS = 4
-
-# Gemini generation parameters
-_TEMPERATURE   = 0.7
-_MAX_TOKENS    = 2048
-_TOP_P         = 0.95
+MAX_HISTORY_TURNS = 6
+_TEMPERATURE = 0.3
+_MAX_TOKENS = 4096
+_TOP_P = 0.95
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Singleton LLM service
-# ─────────────────────────────────────────────────────────────────────────────
 class LLMService:
-    """
-    Thin async wrapper around the google-genai client.
-    Thread-safe: the genai client is stateless for inference.
-    """
+    """Async wrapper around google-genai client with memory and web search support."""
 
     def __init__(self) -> None:
         self._client = None
 
-    # ── Lazy client init ─────────────────────────────────────────────────────
     def _get_client(self):
         if self._client is None:
             from google import genai  # type: ignore
             self._client = genai.Client(api_key=settings.GEMINI_API_KEY)
-            logger.info("Gemini client initialised (model=%s)", settings.GEMINI_MODEL)
+            print(f"[LLM Init] ✅ Gemini client initialised (model={settings.GEMINI_MODEL})", flush=True)
         return self._client
 
-    # ── Build safety settings (permissive for dev/coding context) ─────────────
     @staticmethod
     def _safety_settings():
         from google.genai import types  # type: ignore
         return [
-            types.SafetySetting(
-                category="HARM_CATEGORY_HARASSMENT",
-                threshold="BLOCK_ONLY_HIGH",
-            ),
-            types.SafetySetting(
-                category="HARM_CATEGORY_HATE_SPEECH",
-                threshold="BLOCK_ONLY_HIGH",
-            ),
-            types.SafetySetting(
-                category="HARM_CATEGORY_SEXUALLY_EXPLICIT",
-                threshold="BLOCK_ONLY_HIGH",
-            ),
-            types.SafetySetting(
-                category="HARM_CATEGORY_DANGEROUS_CONTENT",
-                threshold="BLOCK_ONLY_HIGH",
-            ),
+            types.SafetySetting(category="HARM_CATEGORY_HARASSMENT", threshold="BLOCK_ONLY_HIGH"),
+            types.SafetySetting(category="HARM_CATEGORY_HATE_SPEECH", threshold="BLOCK_ONLY_HIGH"),
+            types.SafetySetting(category="HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold="BLOCK_ONLY_HIGH"),
+            types.SafetySetting(category="HARM_CATEGORY_DANGEROUS_CONTENT", threshold="BLOCK_ONLY_HIGH"),
         ]
 
-    # ── Build a types.Content list from history dicts ─────────────────────────
     @staticmethod
     def _build_history_contents(history: list[dict]) -> list:
         from google.genai import types  # type: ignore
         contents = []
         for turn in history:
-            # User turn (text only — images stripped from history to save tokens)
             contents.append(
                 types.Content(
                     role="user",
                     parts=[types.Part.from_text(text=turn["user"])],
                 )
             )
-            # Model turn
             contents.append(
                 types.Content(
                     role="model",
@@ -113,7 +67,6 @@ class LLMService:
             )
         return contents
 
-    # ── Build the current user turn (optionally multimodal) ───────────────────
     @staticmethod
     def _build_user_content(transcript: str, b64_jpeg: Optional[str]):
         from google.genai import types  # type: ignore
@@ -125,101 +78,118 @@ class LLMService:
                 parts.append(
                     types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg")
                 )
-                logger.debug(
-                    "Image attached to Gemini request: %d bytes", len(img_bytes)
-                )
+                print(f"[LLM Input] 🖼️ Attached screen frame ({len(img_bytes) / 1024:.1f} KB JPEG)", flush=True)
             except Exception as exc:  # noqa: BLE001
-                logger.warning("Failed to decode screen frame: %s — sending text only", exc)
+                print(f"[LLM Input] ⚠️ Failed to decode screen frame: {exc}", flush=True)
+        else:
+            print("[LLM Input] ℹ️ Text query (no screen frame attached)", flush=True)
 
+        # Pass user transcript cleanly without forcing artificial complexity instructions
         parts.append(types.Part.from_text(text=transcript))
         return types.Content(role="user", parts=parts)
 
-    # ── Main streaming entry-point ────────────────────────────────────────────
+    def _get_system_instruction(self) -> str:
+        """Combines base copilot instructions with continuous long-term memory."""
+        memory_context = get_memory_service().get_memory_context()
+        if memory_context:
+            return f"{settings.SYSTEM_PROMPT}\n\n{memory_context}"
+        return settings.SYSTEM_PROMPT
+
     async def stream(
         self,
         transcript: str,
         b64_jpeg: Optional[str],
         history: list[dict],
     ) -> AsyncIterator[str]:
-        """
-        Async generator that yields raw text tokens from Gemini.
-
-        Parameters
-        ----------
-        transcript  : the Whisper-transcribed question
-        b64_jpeg    : base64-encoded JPEG of the user's screen (or None)
-        history     : list of {"user": str, "model": str} dicts (prior turns)
-
-        Yields
-        ------
-        str tokens — stream them directly to the WebSocket.
-        """
         from google.genai import types  # type: ignore
 
         client = self._get_client()
 
-        # Assemble contents: history context + current turn
+        has_image = b64_jpeg is not None
+        image_kb = len(b64_jpeg) * 3 / 4 / 1024 if b64_jpeg else 0.0
+
+        print(
+            "\n" + "═" * 70 + "\n"
+            f"[LLM Pipeline] 🚀 Submitting query to Gemini ({settings.GEMINI_MODEL})\n"
+            f"  • User Query   : \"{transcript}\"\n"
+            f"  • Screen Image : {'Yes (~' + f'{image_kb:.1f} KB)' if has_image else 'No'}\n"
+            f"  • Web Search   : {'Enabled' if settings.ENABLE_WEB_SEARCH else 'Disabled'}\n"
+            f"  • Prior Turns  : {len(history)}\n"
+            + "═" * 70,
+            flush=True,
+        )
+
         contents = self._build_history_contents(history[-MAX_HISTORY_TURNS:])
         contents.append(self._build_user_content(transcript, b64_jpeg))
 
+        # Optional Google Search Grounding
+        tools = []
+        if settings.ENABLE_WEB_SEARCH:
+            tools.append(types.Tool(google_search=types.GoogleSearch()))
+
         config = types.GenerateContentConfig(
-            system_instruction=settings.SYSTEM_PROMPT,
+            system_instruction=self._get_system_instruction(),
             temperature=_TEMPERATURE,
             max_output_tokens=_MAX_TOKENS,
             top_p=_TOP_P,
             safety_settings=self._safety_settings(),
+            tools=tools if tools else None,
         )
 
-        has_image = b64_jpeg is not None
-        print(
-            f"\n[LLM] ▶ Gemini request  model={settings.GEMINI_MODEL}"
-            f"  image={'yes' if has_image else 'no'}"
-            f"  history_turns={len(history)}"
-            f"\n       Q: \"{transcript[:120]}{'…' if len(transcript)>120 else ''}\"",
-            flush=True,
-        )
-
-        full_response = ""
+        start_time = time.monotonic()
+        first_token_time: Optional[float] = None
         token_count = 0
+        full_text = ""
 
         try:
-            response_stream = await client.aio.models.generate_content_stream(
-                model=settings.GEMINI_MODEL,
-                contents=contents,
-                config=config,
-            )
-            async for chunk in response_stream:
-                # Extract text — chunk.text may be None on non-text parts
+            try:
+                stream_res = await client.aio.models.generate_content_stream(
+                    model=settings.GEMINI_MODEL,
+                    contents=contents,
+                    config=config,
+                )
+            except Exception as e:
+                # If Google Search Grounding failed due to rate limits or unsupported model, fall back gracefully
+                if tools:
+                    print(f"[LLM Pipeline] ⚠️ Search grounding error ({e}), retrying without search tools...", flush=True)
+                    config.tools = None
+                    stream_res = await client.aio.models.generate_content_stream(
+                        model=settings.GEMINI_MODEL,
+                        contents=contents,
+                        config=config,
+                    )
+                else:
+                    raise e
+
+            async for chunk in stream_res:
                 token = getattr(chunk, "text", None)
                 if token:
-                    full_response += token
+                    if first_token_time is None:
+                        first_token_time = time.monotonic()
+                        latency_ms = int((first_token_time - start_time) * 1000)
+                        print(f"[LLM Stream] ⚡ First token in {latency_ms}ms", flush=True)
+
                     token_count += 1
+                    full_text += token
                     yield token
 
-        except Exception as exc:
-            logger.exception("Gemini streaming error: %s", exc)
-            # Yield an error marker so the frontend can display it inline
-            yield f"\n\n> ⚠ **Gemini error:** {exc}"
-
-        finally:
+            total_elapsed = time.monotonic() - start_time
             print(
-                f"[LLM] ■ Gemini done  tokens≈{token_count}"
-                f"  response_len={len(full_response)}",
+                f"[LLM Stream] ✅ Finished in {total_elapsed:.2f}s | "
+                f"Tokens: {token_count} | Chars: {len(full_text)}",
                 flush=True,
             )
 
-        # Return the full response so the caller can store it in history
-        # (can't return from an async generator — caller must collect tokens)
-        # We store it in a mutable container passed in by the router.
-        # See: _on_transcript in ws_router.py for the collection pattern.
+        except Exception as exc:
+            err_str = str(exc)
+            print(f"\n[LLM Stream Error] ❌ Gemini Error: {err_str}", flush=True)
+            yield f"\n\n> ⚠️ **Gemini Error:** {err_str}"
 
 
-# ── Module-level singleton ────────────────────────────────────────────────────
 _llm_service: Optional[LLMService] = None
 
 
 def get_llm_service() -> LLMService:
-    """Return the shared LLMService singleton."""
     global _llm_service
     if _llm_service is None:
         _llm_service = LLMService()

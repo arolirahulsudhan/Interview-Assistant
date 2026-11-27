@@ -1,0 +1,920 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Parakeet AI – Multimodal Copilot</title>
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            brand: { DEFAULT: '#6C63FF', dark: '#4B44CC' },
+          },
+          fontFamily: { mono: ['JetBrains Mono', 'monospace'] },
+        },
+      },
+    };
+  </script>
+
+  <!-- Marked.js for Markdown rendering -->
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+
+  <!-- KaTeX for LaTeX Math & Time/Space Complexity Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css"/>
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked-katex-extension/lib/index.umd.js"></script>
+
+  <!-- highlight.js for syntax highlighting -->
+  <link rel="stylesheet"
+        href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css"/>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+
+  <style>
+    @keyframes status-pulse {
+      0%, 100% { opacity: 1; }
+      50%       { opacity: 0.4; }
+    }
+    .status-pulse { animation: status-pulse 1.1s ease-in-out infinite; }
+
+    @keyframes cursor-blink {
+      0%, 100% { opacity: 1; }
+      50%       { opacity: 0; }
+    }
+    .thinking-cursor { animation: cursor-blink 0.9s step-start infinite; }
+
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: #1e1e2e; }
+    ::-webkit-scrollbar-thumb { background: #6C63FF; border-radius: 3px; }
+
+    @keyframes pulse-green {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(74,222,128,.7); }
+      70%       { box-shadow: 0 0 0 6px rgba(74,222,128,0); }
+    }
+    .dot-live { animation: pulse-green 1.4s infinite; }
+
+    @keyframes vad-talking {
+      0%, 100% { height: 8px; }
+      50%       { height: 24px; }
+    }
+    .bar-talking { animation: vad-talking 0.4s ease-in-out infinite; }
+
+    .prose-dark pre {
+      position: relative;
+      background: #181825 !important;
+      border: 1px solid #313244;
+      border-radius: 8px;
+      padding: 1rem;
+      margin: 0.75rem 0;
+      overflow-x: auto;
+    }
+    .prose-dark code {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.88em;
+    }
+    .prose-dark p { margin-bottom: 0.65rem; line-height: 1.6; }
+    .prose-dark h3 {
+      font-size: 1.1em;
+      font-weight: 700;
+      color: #cdd6f4;
+      margin-top: 1.1rem;
+      margin-bottom: 0.5rem;
+      border-bottom: 1px solid #313244;
+      padding-bottom: 0.25rem;
+    }
+    .prose-dark ul, .prose-dark ol {
+      margin-left: 1.4rem;
+      margin-bottom: 0.75rem;
+      line-height: 1.6;
+    }
+
+    /* KaTeX Mathematical Typography */
+    .katex {
+      font-size: 1.05em;
+      color: #a6e3a1;
+    }
+    .katex-display {
+      margin: 0.6em 0;
+      overflow-x: auto;
+      overflow-y: hidden;
+    }
+
+    .copy-btn {
+      position: absolute;
+      top: 6px;
+      right: 6px;
+      font-size: 11px;
+      padding: 3px 8px;
+      background: #313244;
+      color: #a6adc8;
+      border-radius: 4px;
+      border: 1px solid #45475a;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .copy-btn:hover { background: #45475a; color: #fff; }
+  </style>
+</head>
+
+<body class="bg-gray-950 text-gray-100 h-screen flex flex-col overflow-hidden font-sans">
+
+  <!-- HEADER -->
+  <header class="flex items-center justify-between px-6 py-3 border-b border-gray-800 bg-gray-900 shrink-0">
+    <div class="flex items-center gap-3">
+      <div class="w-8 h-8 rounded-full bg-brand flex items-center justify-center text-white font-bold text-sm shadow-md">P</div>
+      <span class="text-lg font-semibold tracking-tight">Parakeet AI</span>
+      <span class="text-xs text-gray-500 font-mono">Multimodal Copilot</span>
+      <span class="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-[10px] font-mono">Continuous Learning Active</span>
+      <span class="px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20 text-[10px] font-mono">PostgreSQL: parakeet_db</span>
+    </div>
+
+    <!-- Connection status + model badge -->
+    <div class="flex items-center gap-3 text-xs">
+      <span id="model-badge" class="hidden px-2.5 py-0.5 rounded-full bg-brand/20 text-brand border border-brand/30 font-mono text-xs font-semibold"></span>
+      <span id="conn-dot" class="w-2.5 h-2.5 rounded-full bg-gray-600 inline-block transition-all"></span>
+      <span id="conn-label" class="text-gray-400 font-medium">Disconnected</span>
+    </div>
+  </header>
+
+  <!-- MAIN CONTAINER -->
+  <main class="flex flex-1 overflow-hidden">
+
+    <!-- LEFT PANEL: controls + status -->
+    <aside class="w-80 shrink-0 border-r border-gray-800 bg-gray-900 flex flex-col p-4 gap-4 overflow-y-auto">
+
+      <!-- Controls -->
+      <section>
+        <h2 class="text-xs font-semibold uppercase tracking-widest text-gray-500 mb-2">Capture Controls</h2>
+        <div class="flex flex-col gap-2">
+          <!-- Mic toggle -->
+          <button id="btn-mic"
+                  class="flex items-center gap-3 px-4 py-2.5 rounded-lg bg-gray-800 hover:bg-gray-700 transition font-medium text-sm text-left border border-gray-700/60 shadow-sm">
+            <span id="ico-mic" class="text-gray-400 text-base">🎙</span>
+            <span id="lbl-mic">Start Mic</span>
+          </button>
+
+          <!-- Mic device selector -->
+          <div class="flex flex-col gap-1 mt-1">
+            <label class="text-[10px] uppercase text-gray-500 font-semibold tracking-wider">Microphone Input</label>
+            <select id="mic-select" class="w-full bg-gray-950 border border-gray-800 text-gray-300 rounded px-2 py-1.5 text-xs focus:outline-none focus:border-brand">
+              <option value="">Default Microphone</option>
+            </select>
+          </div>
+
+          <!-- Mic Gain / Sensitivity Booster -->
+          <div class="flex flex-col gap-1 mt-1">
+            <div class="flex justify-between text-[10px] text-gray-500 font-semibold uppercase tracking-wider">
+              <span>Mic Gain / Boost</span>
+              <span id="gain-label" class="font-mono text-brand">1.5x</span>
+            </div>
+            <input id="gain-slider" type="range" min="0.5" max="3.0" step="0.1" value="1.5"
+                   class="w-full accent-brand bg-gray-800 h-1.5 rounded cursor-pointer" />
+          </div>
+
+          <!-- Real-time Mic Input Volume Meter -->
+          <div class="flex flex-col gap-1 mt-1 p-2 bg-gray-950 rounded-lg border border-gray-800">
+            <div class="flex items-center justify-between text-xs">
+              <span class="text-gray-400">Mic Input Level:</span>
+              <span id="mic-volume-text" class="font-mono text-gray-500">0% (Idle)</span>
+            </div>
+            <div class="w-full bg-gray-800 h-2 rounded-full overflow-hidden">
+              <div id="mic-volume-bar" class="bg-green-500 h-full w-0 transition-all duration-75"></div>
+            </div>
+          </div>
+
+          <!-- Screen toggle -->
+          <button id="btn-screen"
+                  class="flex items-center gap-3 px-4 py-2.5 rounded-lg bg-gray-800 hover:bg-gray-700 transition font-medium text-sm text-left border border-gray-700/60 shadow-sm mt-2">
+            <span id="ico-screen" class="text-gray-400 text-base">🖥</span>
+            <span id="lbl-screen">Share Screen</span>
+          </button>
+
+          <!-- Clear history -->
+          <button id="btn-clear"
+                  class="flex items-center gap-3 px-4 py-2 rounded-lg bg-gray-800/40 hover:bg-gray-800 transition text-xs text-gray-400 text-left mt-1">
+            <span>🗑</span>
+            <span>Clear History</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- VAD Activity Meter -->
+      <section>
+        <div class="flex items-center justify-between mb-2">
+          <h2 class="text-xs font-semibold uppercase tracking-widest text-gray-500">Voice Activity (VAD)</h2>
+          <span id="vad-label" class="text-xs text-gray-500 font-medium">Idle</span>
+        </div>
+        <div id="vad-status" class="flex items-center gap-1.5 h-6">
+          <!-- 8 animated bars generated by JS -->
+        </div>
+      </section>
+
+      <!-- Screen Preview thumbnail -->
+      <section>
+        <h2 class="text-xs font-semibold uppercase tracking-widest text-gray-500 mb-2">Screen Preview</h2>
+        <div class="w-full h-28 rounded-lg bg-gray-950 border border-gray-800 overflow-hidden flex items-center justify-center relative shadow-inner">
+          <video id="screen-video" autoplay muted playsinline
+                 class="w-full h-full object-contain hidden"></video>
+          <span id="screen-placeholder" class="text-gray-600 text-xs">No screen shared</span>
+        </div>
+      </section>
+
+      <!-- Debug log -->
+      <section class="flex-1 flex flex-col min-h-0">
+        <h2 class="text-xs font-semibold uppercase tracking-widest text-gray-500 mb-2">Debug Log</h2>
+        <div id="debug-log"
+             class="flex-1 overflow-y-auto font-mono text-[11px] text-gray-400 bg-gray-950 rounded-lg p-2 space-y-0.5 border border-gray-800/60">
+        </div>
+      </section>
+    </aside>
+
+    <!-- RIGHT PANEL: chat conversation -->
+    <section class="flex-1 flex flex-col overflow-hidden bg-gray-950">
+
+      <!-- Chat messages scroll area -->
+      <div id="chat-messages"
+           class="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+        <!-- Welcome message -->
+        <div class="flex gap-3 max-w-3xl mx-auto">
+          <div class="w-8 h-8 rounded-full bg-brand shrink-0 flex items-center justify-center text-xs font-bold shadow">P</div>
+          <div class="rounded-2xl bg-gray-900 border border-gray-800/80 px-5 py-4 text-sm prose-dark text-gray-200 shadow-sm">
+            <p class="font-semibold text-brand text-base mb-1">👋 Welcome to Parakeet AI Copilot</p>
+            <p>Click <strong>Start Mic</strong> and <strong>Share Screen</strong> to begin. You can ask questions verbally (e.g., <em>"Explain the time complexity of the code on my screen"</em>) or type below. Mathematical notation and Big-O complexity are formatted with KaTeX typography.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Live Voice / Status banner -->
+      <div class="shrink-0 border-t border-gray-800 bg-gray-900/90 px-6 py-2 text-xs text-gray-400 flex items-center justify-between">
+        <div class="flex items-center gap-2 truncate">
+          <span class="text-brand">🎙</span>
+          <span id="transcript-preview" class="italic truncate text-gray-300">Ready for speech or text questions…</span>
+        </div>
+      </div>
+
+      <!-- ChatGPT-style Text Input Box -->
+      <div class="shrink-0 p-4 border-t border-gray-800/80 bg-gray-900">
+        <form id="chat-form" class="max-w-3xl mx-auto flex items-center gap-2">
+          <input id="chat-input" type="text"
+                 placeholder="Ask anything about your screen... (or speak into mic)"
+                 class="flex-1 bg-gray-950 border border-gray-800 text-gray-100 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-brand shadow-inner placeholder-gray-500" />
+          <button id="chat-submit" type="submit"
+                  class="bg-brand hover:bg-brand-dark transition text-white px-5 py-3 rounded-xl text-sm font-semibold flex items-center gap-1.5 shadow-md">
+            <span>Send</span>
+            <span>➤</span>
+          </button>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <!-- Hidden canvas for frame extraction -->
+  <canvas id="capture-canvas" class="hidden"></canvas>
+
+  <script>
+    const WS_URL = `ws://${location.hostname}:8000/ws`;
+    const FRAME_INTERVAL_MS = 1500;
+    const JPEG_QUALITY = 0.70;
+    const FRAME_MAX_WIDTH = 1280;
+    const SAMPLE_RATE = 16000;
+
+    let ws = null;
+    let micStream = null;
+    let screenStream = null;
+    let audioCtx = null;
+    let audioProcessor = null;
+    let frameTimer = null;
+    let wsReady = false;
+    let frameSequence = 0;
+    let micGain = 1.5;
+
+    // Prevent GC in Chrome
+    window._audioSource = null;
+    window._audioCtx = null;
+    window._audioProcessor = null;
+
+    const btnMic = document.getElementById('btn-mic');
+    const btnScreen = document.getElementById('btn-screen');
+    const lblMic = document.getElementById('lbl-mic');
+    const lblScreen = document.getElementById('lbl-screen');
+    const icoMic = document.getElementById('ico-mic');
+    const icoScreen = document.getElementById('ico-screen');
+    const micSelect = document.getElementById('mic-select');
+    const gainSlider = document.getElementById('gain-slider');
+    const gainLabel = document.getElementById('gain-label');
+    const micVolBar = document.getElementById('mic-volume-bar');
+    const micVolText = document.getElementById('mic-volume-text');
+    const connDot = document.getElementById('conn-dot');
+    const connLabel = document.getElementById('conn-label');
+    const chatMsgs = document.getElementById('chat-messages');
+    const debugLog = document.getElementById('debug-log');
+    const vadStatus = document.getElementById('vad-status');
+    const vadLabel = document.getElementById('vad-label');
+    const txPreview = document.getElementById('transcript-preview');
+    const screenVideo = document.getElementById('screen-video');
+    const screenPlaceholder = document.getElementById('screen-placeholder');
+    const canvas = document.getElementById('capture-canvas');
+    const ctx2d = canvas.getContext('2d');
+    const chatForm = document.getElementById('chat-form');
+    const chatInput = document.getElementById('chat-input');
+
+    gainSlider.addEventListener('input', (e) => {
+      micGain = parseFloat(e.target.value);
+      gainLabel.textContent = `${micGain.toFixed(1)}x`;
+    });
+
+    async function loadAudioDevices() {
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const audioInputs = devices.filter(d => d.kind === 'audioinput');
+        micSelect.innerHTML = '';
+        if (audioInputs.length === 0) {
+          micSelect.innerHTML = '<option value="">Default Microphone</option>';
+        } else {
+          audioInputs.forEach((device, idx) => {
+            const opt = document.createElement('option');
+            opt.value = device.deviceId;
+            opt.textContent = device.label || `Microphone ${idx + 1}`;
+            micSelect.appendChild(opt);
+          });
+        }
+      } catch (e) {
+        console.warn("Could not enumerate audio devices:", e);
+      }
+    }
+
+    // 8 Animated VAD Bars
+    const NUM_BARS = 8;
+    for (let i = 0; i < NUM_BARS; i++) {
+      const bar = document.createElement('div');
+      bar.className = 'w-2 rounded-full bg-gray-700 transition-all';
+      bar.style.height = '8px';
+      vadStatus.appendChild(bar);
+    }
+    const bars = Array.from(vadStatus.children);
+
+    function setVADState(state) {
+      vadLabel.textContent = { idle: 'Idle', listening: 'Listening…', talking: 'Speaking ✨' }[state] || state;
+      bars.forEach((b) => {
+        b.className = 'w-2 rounded-full transition-all';
+        if (state === 'idle') {
+          b.style.height = '8px';
+          b.classList.add('bg-gray-700');
+        } else if (state === 'listening') {
+          b.style.height = `${6 + Math.random() * 8}px`;
+          b.classList.add('bg-blue-500');
+        } else {
+          b.classList.add('bg-brand', 'bar-talking');
+          b.style.height = '';
+        }
+      });
+    }
+
+    function updateVADMeter(prob, in_speech) {
+      const pct = Math.max(0, Math.min(1, prob));
+      bars.forEach((b, i) => {
+        const threshold = i / NUM_BARS;
+        const active = pct > threshold;
+        b.style.transition = 'height 80ms ease, background-color 120ms ease';
+        b.style.height = active ? `${8 + pct * 20}px` : '5px';
+        b.className = 'w-2 rounded-full';
+        if (!in_speech) {
+          b.classList.add(active ? 'bg-blue-400' : 'bg-gray-700');
+        } else {
+          b.classList.add(active ? 'bg-brand' : 'bg-purple-900');
+        }
+      });
+    }
+
+    function dbg(msg, type = 'info') {
+      const colors = { info: 'text-gray-400', ok: 'text-green-400', warn: 'text-yellow-400', err: 'text-red-400' };
+      const line = document.createElement('div');
+      line.className = colors[type] || 'text-gray-400';
+      line.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+      debugLog.appendChild(line);
+      debugLog.scrollTop = debugLog.scrollHeight;
+    }
+
+    function appendUserBubble(text) {
+      const wrap = document.createElement('div');
+      wrap.className = 'flex gap-3 max-w-3xl mx-auto justify-end';
+      wrap.innerHTML = `
+        <div class="rounded-2xl bg-brand px-4 py-3 text-sm max-w-xl text-white font-medium shadow">${escapeHtml(text)}</div>
+        <div class="w-8 h-8 rounded-full bg-gray-700 shrink-0 flex items-center justify-center text-xs shadow">🧑</div>
+      `;
+      chatMsgs.appendChild(wrap);
+      chatMsgs.scrollTop = chatMsgs.scrollHeight;
+    }
+
+    let currentAIBubble = null;
+    let currentAIContent = '';
+    let currentAIMsgWrap = null;
+
+    function startAIBubble() {
+      currentAIContent = '';
+      const wrap = document.createElement('div');
+      wrap.className = 'flex gap-3 max-w-3xl mx-auto ai-msg';
+      wrap.innerHTML = `
+        <div class="w-8 h-8 rounded-full bg-brand shrink-0 flex items-center justify-center text-xs font-bold shadow">P</div>
+        <div class="rounded-2xl bg-gray-900 border border-gray-800 px-5 py-4 text-sm prose-dark flex-1 shadow-sm flex flex-col">
+          <div class="ai-text">
+            <span class="inline-block w-2 h-4 bg-brand animate-pulse rounded-sm thinking-cursor"></span>
+          </div>
+          <!-- Feedback Bar: Push to PostgreSQL finetuning_dataset table -->
+          <div class="feedback-actions hidden mt-3 pt-2.5 border-t border-gray-800/80 flex items-center justify-between text-xs text-gray-400">
+            <span class="feedback-label text-gray-400">Saved to PostgreSQL (parakeet_db)</span>
+            <div class="flex items-center gap-2">
+              <button class="thumb-btn thumb-up px-2.5 py-1 rounded bg-gray-800 hover:bg-gray-700 text-gray-300 transition-all flex items-center gap-1.5 border border-gray-700 hover:border-green-600" title="Push this turn to 'finetuning_dataset' table in PostgreSQL">
+                <span>👍</span> <span class="btn-text font-medium">Fine-Tune</span>
+              </button>
+              <button class="thumb-btn thumb-down px-2.5 py-1 rounded bg-gray-800 hover:bg-gray-700 text-gray-300 transition-all flex items-center gap-1.5 border border-gray-700 hover:border-red-600" title="Quarantine & exclude from fine-tuning">
+                <span>👎</span> <span class="btn-text font-medium">Reject</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+      chatMsgs.appendChild(wrap);
+      currentAIMsgWrap = wrap;
+      currentAIBubble = wrap.querySelector('.ai-text');
+      chatMsgs.scrollTop = chatMsgs.scrollHeight;
+    }
+
+    function attachTurnFeedback(turnId) {
+      const targetWrap = currentAIMsgWrap || document.querySelector('.ai-msg:last-child');
+      if (!targetWrap) return;
+      targetWrap.dataset.turnId = turnId;
+      const bar = targetWrap.querySelector('.feedback-actions');
+      if (!bar) return;
+      bar.classList.remove('hidden');
+
+      const upBtn = bar.querySelector('.thumb-up');
+      const downBtn = bar.querySelector('.thumb-down');
+      const label = bar.querySelector('.feedback-label');
+
+      upBtn.onclick = () => {
+        sendFeedback(turnId, 'thumbs_up');
+        upBtn.className = 'thumb-btn px-2.5 py-1 rounded bg-green-950/80 border border-green-600 text-green-300 flex items-center gap-1.5 text-xs font-medium shadow-sm';
+        upBtn.querySelector('.btn-text').textContent = 'Pushed to Fine-Tuning ✓';
+        downBtn.className = 'thumb-btn px-2.5 py-1 rounded bg-gray-800/50 text-gray-500 flex items-center gap-1.5 text-xs opacity-40 cursor-not-allowed';
+        downBtn.disabled = true;
+        label.textContent = '🌟 Pushed to PostgreSQL \'finetuning_dataset\' table';
+        label.className = 'feedback-label text-green-400 font-medium';
+        dbg(`🌟 Turn #${turnId} pushed to PostgreSQL finetuning_dataset table!`, 'ok');
+      };
+
+      downBtn.onclick = () => {
+        sendFeedback(turnId, 'thumbs_down');
+        downBtn.className = 'thumb-btn px-2.5 py-1 rounded bg-red-950/80 border border-red-600 text-red-300 flex items-center gap-1.5 text-xs font-medium shadow-sm';
+        downBtn.querySelector('.btn-text').textContent = 'Quarantined ✗';
+        upBtn.className = 'thumb-btn px-2.5 py-1 rounded bg-gray-800/50 text-gray-500 flex items-center gap-1.5 text-xs opacity-40 cursor-not-allowed';
+        upBtn.disabled = true;
+        label.textContent = '🚫 Quarantined (Excluded from Fine-Tuning)';
+        label.className = 'feedback-label text-red-400 font-medium';
+        dbg(`🚫 Turn #${turnId} quarantined from fine-tuning`, 'warn');
+      };
+    }
+
+    function sendFeedback(turnId, feedback) {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'feedback', turn_id: turnId, feedback: feedback }));
+      }
+      fetch('/api/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ turn_id: parseInt(turnId), feedback: feedback })
+      }).catch(err => console.warn('Feedback fetch error:', err));
+    }
+
+    function appendAIToken(token) {
+      if (!currentAIBubble) startAIBubble();
+      currentAIContent += token;
+      currentAIBubble.innerHTML = marked.parse(currentAIContent);
+      renderMathAndCode(currentAIBubble);
+      chatMsgs.scrollTop = chatMsgs.scrollHeight;
+    }
+
+    // Configure marked with KaTeX support if available
+    try {
+      if (window.markedKatex) {
+        marked.use(window.markedKatex({ throwOnError: false, nonStandard: true }));
+      }
+    } catch (e) {
+      console.warn('marked-katex-extension init error:', e);
+    }
+
+    function renderMathAndCode(container) {
+      // Render KaTeX math equations and Big-O notation
+      if (window.renderMathInElement) {
+        try {
+          window.renderMathInElement(container, {
+            delimiters: [
+              { left: '$$', right: '$$', display: true },
+              { left: '$', right: '$', display: false },
+              { left: '\\(', right: '\\)', display: false },
+              { left: '\\[', right: '\\]', display: true }
+            ],
+            throwOnError: false
+          });
+        } catch (e) {
+          // graceful fallback
+        }
+      }
+
+      // Syntax highlight code blocks and attach copy buttons
+      container.querySelectorAll('pre code').forEach(el => {
+        hljs.highlightElement(el);
+        attachCopyButton(el.parentElement);
+      });
+    }
+
+    function attachCopyButton(pre) {
+      if (pre.querySelector('.copy-btn')) return;
+      const btn = document.createElement('button');
+      btn.className = 'copy-btn';
+      btn.textContent = 'Copy';
+      btn.onclick = () => {
+        const codeText = pre.querySelector('code')?.innerText || '';
+        navigator.clipboard.writeText(codeText);
+        btn.textContent = 'Copied!';
+        setTimeout(() => { btn.textContent = 'Copy'; }, 2000);
+      };
+      pre.appendChild(btn);
+    }
+
+    function appendErrorMessage(msg) {
+      const wrap = document.createElement('div');
+      wrap.className = 'flex gap-3 max-w-3xl mx-auto';
+      wrap.innerHTML = `
+        <div class="w-8 h-8 rounded-full bg-red-600 shrink-0 flex items-center justify-center text-xs font-bold text-white shadow">⚠</div>
+        <div class="rounded-2xl bg-red-950/80 border border-red-800 text-red-200 px-4 py-3 text-sm prose-dark flex-1 shadow">
+          ${marked.parse(msg)}
+        </div>
+      `;
+      chatMsgs.appendChild(wrap);
+      chatMsgs.scrollTop = chatMsgs.scrollHeight;
+    }
+
+    function escapeHtml(s) {
+      return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    // Text Chat Form Handler
+    chatForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const text = chatInput.value.trim();
+      if (!text || !wsReady) return;
+      appendUserBubble(text);
+      startAIBubble();
+      txPreview.textContent = `Analyzing: "${text}"`;
+      ws.send(JSON.stringify({ type: 'chat', text: text }));
+      chatInput.value = '';
+    });
+
+    // WebSocket Handling
+    function connectWS() {
+      dbg(`Connecting → ${WS_URL}`);
+      ws = new WebSocket(WS_URL);
+      ws.binaryType = 'arraybuffer';
+
+      ws.onopen = () => {
+        wsReady = true;
+        connDot.className = 'w-2.5 h-2.5 rounded-full bg-green-400 inline-block dot-live';
+        connLabel.textContent = 'Connected';
+        dbg('WebSocket connected ✓', 'ok');
+      };
+
+      ws.onclose = () => {
+        wsReady = false;
+        connDot.className = 'w-2.5 h-2.5 rounded-full bg-gray-600 inline-block';
+        connLabel.textContent = 'Disconnected';
+        dbg('WebSocket closed — retrying in 3s…', 'warn');
+        setTimeout(connectWS, 3000);
+      };
+
+      ws.onerror = (e) => {
+        dbg(`WebSocket error: ${e.message || 'connection failed'}`, 'err');
+      };
+
+      ws.onmessage = (evt) => {
+        let data;
+        try { data = JSON.parse(evt.data); } catch { return; }
+
+        switch (data.type) {
+          case 'connected':
+            dbg(`Connected · Model=${data.config.gemini_model} · SR=${data.config.sample_rate}Hz`, 'ok');
+            const badge = document.getElementById('model-badge');
+            if (badge && data.config.gemini_model) {
+              badge.textContent = data.config.gemini_model;
+              badge.classList.remove('hidden');
+            }
+            break;
+
+          case 'speech_start':
+            setVADState('talking');
+            dbg('🎤 SPEECH DETECTED by VAD', 'ok');
+            txPreview.textContent = 'Listening to your question…';
+            txPreview.classList.remove('status-pulse', 'text-brand');
+            txPreview.classList.add('text-gray-200');
+            break;
+
+          case 'speech_end':
+            setVADState('listening');
+            dbg(`🛑 Speech ended (${data.duration_ms}ms) → Processing…`, 'ok');
+            txPreview.textContent = 'Transcribing speech with Whisper…';
+            break;
+
+          case 'vad_debug':
+            updateVADMeter(data.prob, data.in_speech);
+            break;
+
+          case 'transcript':
+            txPreview.textContent = `"${data.text}"`;
+            txPreview.classList.remove('status-pulse', 'text-brand');
+            appendUserBubble(data.text);
+            startAIBubble();
+            dbg(`📝 Transcribed: "${data.text}"`, 'ok');
+            break;
+
+          case 'status':
+            txPreview.textContent = data.text;
+            if (data.text.includes('…')) {
+              txPreview.classList.add('status-pulse', 'text-brand');
+              txPreview.classList.remove('text-gray-400');
+            } else {
+              txPreview.classList.remove('status-pulse', 'text-brand');
+              txPreview.classList.add('text-gray-400');
+            }
+            dbg(`ℹ️ ${data.text}`);
+            break;
+
+          case 'stt_skipped':
+            txPreview.textContent = 'Ready for speech or text questions…';
+            dbg(`⚡ STT skipped: ${data.reason}`, 'warn');
+            break;
+
+          case 'token':
+            appendAIToken(data.text);
+            break;
+
+          case 'llm_done':
+            if (currentAIBubble) renderMathAndCode(currentAIBubble);
+            if (currentAIMsgWrap) {
+              const bar = currentAIMsgWrap.querySelector('.feedback-actions');
+              if (bar) bar.classList.remove('hidden');
+            }
+            currentAIBubble = null;
+            currentAIContent = '';
+            txPreview.classList.remove('status-pulse', 'text-brand');
+            txPreview.classList.add('text-gray-400');
+            dbg('✅ Response complete', 'ok');
+            break;
+
+          case 'turn_saved':
+            attachTurnFeedback(data.turn_id);
+            break;
+
+          case 'ack':
+            break;
+
+          case 'error':
+            dbg(`❌ Error: ${data.message}`, 'err');
+            appendErrorMessage(data.message);
+            break;
+
+          default:
+            break;
+        }
+      };
+    }
+
+    // Microphone Capture with Gain & Downsampling
+    async function startMic() {
+      try {
+        const selectedDeviceId = micSelect.value;
+        const audioConstraints = {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        };
+        if (selectedDeviceId) {
+          audioConstraints.deviceId = { exact: selectedDeviceId };
+        }
+
+        micStream = await navigator.mediaDevices.getUserMedia({
+          audio: audioConstraints,
+          video: false,
+        });
+
+        loadAudioDevices();
+
+        const track = micStream.getAudioTracks()[0];
+        dbg(`Selected Mic: "${track ? track.label : 'Default'}"`, 'ok');
+
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        await audioCtx.resume();
+        window._audioCtx = audioCtx;
+
+        const nativeSR = audioCtx.sampleRate;
+        dbg(`AudioContext active: ${nativeSR}Hz → downsampling to ${SAMPLE_RATE}Hz`, 'ok');
+
+        const source = audioCtx.createMediaStreamSource(micStream);
+        window._audioSource = source;
+
+        const bufSize = 4096;
+        audioProcessor = audioCtx.createScriptProcessor(bufSize, 1, 1);
+        window._audioProcessor = audioProcessor;
+
+        let accumulator = new Float32Array(0);
+        const BATCH_SIZE = 1536;
+        let processCounter = 0;
+
+        audioProcessor.onaudioprocess = (e) => {
+          if (!wsReady) return;
+          const input = e.inputBuffer.getChannelData(0);
+
+          processCounter++;
+          let sumSq = 0;
+          for (let i = 0; i < input.length; i++) {
+            sumSq += input[i] * input[i];
+          }
+          const rms = Math.sqrt(sumSq / input.length) * micGain;
+
+          const volPercent = Math.min(100, Math.round(rms * 400));
+          micVolBar.style.width = `${volPercent}%`;
+          if (rms < 0.001) {
+            micVolText.textContent = `0% (Silent)`;
+            micVolText.className = "font-mono text-red-400";
+          } else {
+            micVolText.textContent = `${volPercent}% (Active)`;
+            micVolText.className = "font-mono text-green-400";
+          }
+
+          const resampledLength = Math.round(input.length * SAMPLE_RATE / nativeSR);
+          const resampled = new Float32Array(resampledLength);
+          for (let i = 0; i < resampledLength; i++) {
+            const srcIdx = i * nativeSR / SAMPLE_RATE;
+            const lo = Math.floor(srcIdx);
+            const hi = Math.min(lo + 1, input.length - 1);
+            const frac = srcIdx - lo;
+            const val = (input[lo] * (1 - frac) + input[hi] * frac) * micGain;
+            resampled[i] = Math.max(-1.0, Math.min(1.0, val));
+          }
+
+          const merged = new Float32Array(accumulator.length + resampled.length);
+          merged.set(accumulator, 0);
+          merged.set(resampled, accumulator.length);
+          accumulator = merged;
+
+          while (accumulator.length >= BATCH_SIZE) {
+            const chunk = accumulator.slice(0, BATCH_SIZE);
+            accumulator = accumulator.slice(BATCH_SIZE);
+            const pcm = float32ToInt16(chunk);
+            if (ws && ws.readyState === WebSocket.OPEN) {
+              ws.send(pcm.buffer);
+            }
+          }
+        };
+
+        source.connect(audioProcessor);
+        audioProcessor.connect(audioCtx.destination);
+
+        setVADState('listening');
+        lblMic.textContent = 'Stop Mic';
+        icoMic.classList.replace('text-gray-400', 'text-red-400');
+      } catch (err) {
+        dbg(`Mic access error: ${err.message}`, 'err');
+      }
+    }
+
+    function stopMic() {
+      audioProcessor?.disconnect();
+      audioCtx?.close();
+      micStream?.getTracks().forEach(t => t.stop());
+      window._audioSource = null;
+      window._audioProcessor = null;
+      window._audioCtx = null;
+      audioProcessor = null;
+      audioCtx = null;
+      micStream = null;
+      setVADState('idle');
+      micVolBar.style.width = '0%';
+      micVolText.textContent = '0% (Idle)';
+      micVolText.className = "font-mono text-gray-500";
+      lblMic.textContent = 'Start Mic';
+      icoMic.classList.replace('text-red-400', 'text-gray-400');
+      dbg('Mic stopped');
+    }
+
+    function float32ToInt16(f32) {
+      const i16 = new Int16Array(f32.length);
+      for (let i = 0; i < f32.length; i++) {
+        let s = Math.max(-1, Math.min(1, f32[i]));
+        i16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+      }
+      return i16;
+    }
+
+    // Screen Capture
+    async function startScreen() {
+      try {
+        screenStream = await navigator.mediaDevices.getDisplayMedia({
+          video: { cursor: 'always', frameRate: 5 },
+          audio: false,
+        });
+
+        screenVideo.srcObject = screenStream;
+        screenVideo.classList.remove('hidden');
+        screenPlaceholder.classList.add('hidden');
+        await screenVideo.play().catch(() => {});
+
+        frameSequence = 0;
+        frameTimer = setInterval(captureFrame, FRAME_INTERVAL_MS);
+
+        screenStream.getVideoTracks()[0].onended = () => {
+          stopScreen();
+        };
+
+        lblScreen.textContent = 'Stop Sharing';
+        icoScreen.classList.replace('text-gray-400', 'text-green-400');
+        dbg('Screen share active! Streaming frames every 1.5s', 'ok');
+      } catch (err) {
+        dbg(`Screen capture error: ${err.message}`, 'err');
+      }
+    }
+
+    function stopScreen() {
+      clearInterval(frameTimer);
+      frameTimer = null;
+      screenStream?.getTracks().forEach(t => t.stop());
+      screenStream = null;
+      screenVideo.srcObject = null;
+      screenVideo.classList.add('hidden');
+      screenPlaceholder.classList.remove('hidden');
+      lblScreen.textContent = 'Share Screen';
+      icoScreen.classList.replace('text-green-400', 'text-gray-400');
+      dbg('Screen share stopped');
+    }
+
+    function captureFrame() {
+      if (!screenStream || !wsReady) return;
+      const track = screenStream.getVideoTracks()[0];
+      if (!track || track.readyState !== 'live') return;
+
+      const { width, height } = track.getSettings();
+      const scale = Math.min(1, FRAME_MAX_WIDTH / (width || FRAME_MAX_WIDTH));
+      canvas.width = Math.round((width || 1280) * scale);
+      canvas.height = Math.round((height || 720) * scale);
+
+      ctx2d.drawImage(screenVideo, 0, 0, canvas.width, canvas.height);
+
+      const b64 = canvas.toDataURL('image/jpeg', JPEG_QUALITY).split(',')[1];
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'image', data: b64 }));
+        frameSequence++;
+        if (frameSequence === 1 || frameSequence % 10 === 0) {
+          dbg(`📷 Frame #${frameSequence} sent (${canvas.width}×${canvas.height}, ${Math.round(b64.length * 3 / 4 / 1024)}KB)`);
+        }
+      }
+    }
+
+    // Buttons
+    btnMic.addEventListener('click', () => {
+      micStream ? stopMic() : startMic();
+    });
+
+    micSelect.addEventListener('change', () => {
+      if (micStream) {
+        stopMic();
+        startMic();
+      }
+    });
+
+    btnScreen.addEventListener('click', () => {
+      screenStream ? stopScreen() : startScreen();
+    });
+
+    document.getElementById('btn-clear').addEventListener('click', () => {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'clear_history' }));
+      }
+      const msgs = chatMsgs.querySelectorAll('.ai-msg, .flex.justify-end');
+      msgs.forEach(el => el.remove());
+      currentAIBubble = null;
+      currentAIContent = '';
+      txPreview.textContent = 'History cleared — ready for a new question';
+      dbg('Conversation history cleared', 'warn');
+    });
+
+    loadAudioDevices();
+    connectWS();
+    setVADState('idle');
+  </script>
+</body>
+</html>

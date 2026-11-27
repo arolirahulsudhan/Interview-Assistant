@@ -1,42 +1,14 @@
 """
 app/services/stt_service.py
 ───────────────────────────
-Speech-to-Text using faster-whisper (local, CPU, free).
-
-Design
-------
-• Singleton model loaded once at first call (~2–8 s depending on model size).
-• `transcribe(pcm_bytes, duration_ms)` is the only public method.
-• Runs synchronously (call it inside run_in_executor from the router).
-• Returns a `TranscriptResult` dataclass with:
-    - text          the full transcript string
-    - language      detected language code  ("en", "hi", …)
-    - language_prob confidence in that detection  (0–1)
-    - duration_ms   audio segment length passed in
-    - segments      list of (start, end, text) tuples for fine-grained use
-
-Audio format expected
----------------------
-  raw Int16 PCM @ 16000 Hz, mono  (matches frontend ScriptProcessorNode output)
-
-Minimum audio length
---------------------
-  Segments shorter than MIN_DURATION_MS are skipped — they are almost always
-  noise, breath, or microphone click artefacts, not real speech.
-
-Whisper model sizes (trade-off: accuracy vs. speed)
-----------------------------------------------------
-  tiny   (~40 MB)   – fastest, noticeable errors
-  base   (~150 MB)  – good for English, recommended default
-  small  (~480 MB)  – near-perfect English, 2–4× slower than base
-  medium (~1.5 GB)  – excellent multilingual
-  large-v3 (~3 GB) – state-of-the-art, needs ≥8 GB RAM
-
-Set WHISPER_MODEL=base in .env to start; change later if needed.
+Speech-to-Text using faster-whisper.
+Optimized with technical vocabulary priming (initial_prompt) and without destructive
+double-VAD filtering to preserve every spoken word.
 """
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -46,19 +18,19 @@ from app.config import settings
 
 logger = logging.getLogger("parakeet.stt")
 
-# Minimum speech segment to bother transcribing (ms)
-MIN_DURATION_MS = 400
-
-# Beam size: higher = more accurate but slower  (5 is whisper default)
+# Minimum speech segment to transcribe (ms)
+MIN_DURATION_MS = 350
 BEAM_SIZE = 5
-
-# faster-whisper compute type for CPU (int8 is fastest with minimal quality loss)
 COMPUTE_TYPE = "int8"
 
+# Vocabulary priming to ensure technical coding terms are recognized accurately
+WHISPER_INITIAL_PROMPT = (
+    "Programming question, code review, algorithms, data structures, "
+    "time complexity, Big-O notation, space complexity, JavaScript, Python, C++, Java, "
+    "isPrime, loop condition, optimization, function explanation."
+)
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Result dataclass
-# ─────────────────────────────────────────────────────────────────────────────
+
 @dataclass
 class TranscriptResult:
     text: str
@@ -72,26 +44,18 @@ class TranscriptResult:
         return not self.text.strip()
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Singleton STT service
-# ─────────────────────────────────────────────────────────────────────────────
 class STTService:
-    """
-    Wraps faster-whisper.  Thread-safe (model is stateless for inference).
-    Always call from a thread-pool executor, never from the event loop thread.
-    """
+    """Wraps faster-whisper with domain vocabulary priming and clean segmentation."""
 
     def __init__(self) -> None:
         self._model = None
         self._loaded = False
         self._model_name = settings.WHISPER_MODEL
 
-    # ── Model loading ────────────────────────────────────────────────────────
     def load(self) -> None:
-        """Load the Whisper model (blocking, call once from executor)."""
         if self._loaded:
             return
-        logger.info("Loading faster-whisper model '%s' …", self._model_name)
+        print(f"[STT Init] ⏳ Loading faster-whisper model '{self._model_name}' on CPU...", flush=True)
         from faster_whisper import WhisperModel  # type: ignore
 
         self._model = WhisperModel(
@@ -100,67 +64,46 @@ class STTService:
             compute_type=COMPUTE_TYPE,
         )
         self._loaded = True
-        logger.info("faster-whisper '%s' loaded ✓", self._model_name)
+        print(f"[STT Init] ✅ faster-whisper '{self._model_name}' ready!", flush=True)
 
-    # ── Main entry-point ─────────────────────────────────────────────────────
     def transcribe(
         self,
         pcm_bytes: bytes,
         duration_ms: int,
         language: Optional[str] = None,
     ) -> Optional[TranscriptResult]:
-        """
-        Transcribe raw Int16 PCM bytes.
+        self.load()
 
-        Parameters
-        ----------
-        pcm_bytes   : raw 16-bit little-endian PCM @ 16 kHz
-        duration_ms : length of the audio segment in ms
-        language    : ISO-639-1 code to force a language, or None to auto-detect
-
-        Returns
-        -------
-        TranscriptResult or None if the segment is too short / empty.
-        """
-        self.load()  # no-op after first call
-
-        # ── Guard: skip very short segments ──────────────────────────────────
         if duration_ms < MIN_DURATION_MS or len(pcm_bytes) < 2:
-            logger.debug(
-                "STT skipped: segment too short (%dms < %dms min)",
-                duration_ms,
-                MIN_DURATION_MS,
-            )
+            print(f"[STT Step] ⏩ Audio segment too short ({duration_ms}ms < {MIN_DURATION_MS}ms). Skipped.", flush=True)
             return None
 
-        # ── Convert Int16 PCM → float32 numpy array in [-1, 1] ───────────────
+        # Convert Int16 PCM → float32 numpy array in [-1, 1]
         pcm_i16 = np.frombuffer(pcm_bytes, dtype=np.int16)
         audio_f32 = pcm_i16.astype(np.float32) / 32768.0
 
-        # ── Transcribe ────────────────────────────────────────────────────────
-        logger.info(
-            "STT transcribing %.2f s of audio (model=%s) …",
-            len(audio_f32) / settings.SAMPLE_RATE,
-            self._model_name,
+        print(
+            f"[STT Step] 🎙️ Running Whisper on {duration_ms}ms audio "
+            f"({len(audio_f32)} samples, {len(pcm_bytes)} bytes)...",
+            flush=True,
         )
+        start_t = time.monotonic()
 
+        # vad_filter=False because Silero-VAD with pre-roll already cleanly segmented the speech.
+        # Running vad_filter=True again caused Whisper to drop the first 500ms of words.
         transcribe_kwargs: dict = dict(
             beam_size=BEAM_SIZE,
-            vad_filter=True,                   # Silero VAD inside Whisper too (double-check)
-            vad_parameters=dict(
-                min_silence_duration_ms=300,
-                speech_pad_ms=200,
-            ),
+            vad_filter=False,
+            initial_prompt=WHISPER_INITIAL_PROMPT,
             word_timestamps=False,
-            condition_on_previous_text=False,  # prevents hallucination carry-over
+            condition_on_previous_text=False,
         )
         if language:
             transcribe_kwargs["language"] = language
 
         segments_gen, info = self._model.transcribe(audio_f32, **transcribe_kwargs)
-
-        # Materialise the lazy generator
         raw_segments = list(segments_gen)
+        elapsed = time.monotonic() - start_t
 
         full_text = " ".join(seg.text.strip() for seg in raw_segments).strip()
         segment_tuples = [
@@ -175,11 +118,10 @@ class STTService:
             segments=segment_tuples,
         )
 
-        # Console print for easy debugging
         print(
-            f"\n[STT] ✏  \"{full_text}\"\n"
-            f"      lang={info.language} ({info.language_probability:.0%})  "
-            f"duration={duration_ms}ms",
+            f"[STT Step] ✅ Transcribed in {elapsed:.2f}s:\n"
+            f"  • Transcript : \"{full_text}\"\n"
+            f"  • Language   : {info.language} ({info.language_probability:.0%})",
             flush=True,
         )
 
@@ -194,12 +136,10 @@ class STTService:
         return self._model_name
 
 
-# ── Module-level singleton ────────────────────────────────────────────────────
 _stt_service: Optional[STTService] = None
 
 
 def get_stt_service() -> STTService:
-    """Return the shared STTService singleton (created on first call)."""
     global _stt_service
     if _stt_service is None:
         _stt_service = STTService()
