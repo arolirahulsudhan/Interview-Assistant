@@ -4,5 +4,7 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 .pytest_cache/
-frontend/dist/
 frontend/node_modules/
+data/*.db
+data/*.jsonl
+*.log
